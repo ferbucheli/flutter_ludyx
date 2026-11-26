@@ -7,6 +7,8 @@ export 'package:flutter_ludyx/ludyx_bundle_manager.dart';
 export 'package:flutter_ludyx/ludyx_bundle_config.dart';
 export 'package:flutter_ludyx/src/helper/base_ludyx_helper.dart';
 export 'package:flutter_ludyx/src/helper/ludyx_helper.dart';
+export 'package:flutter_ludyx/src/helper/ludyx_http_helper.dart'
+    show LudyxHttpTransport, LudyxHttpResult, PackageHttpTransport;
 export 'package:flutter_ludyx/src/common/types/lua_fn.dart';
 
 export 'package:flutter_ludyx/src/components/components.dart';
