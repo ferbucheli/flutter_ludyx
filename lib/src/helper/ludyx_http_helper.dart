@@ -6,7 +6,6 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_ludyx/flutter_ludyx.dart';
 import 'package:flutter_ludyx/src/common/extensions/lua_extension.dart';
-import 'package:flutter_ludyx/src/helper/base_ludyx_helper.dart';
 import 'package:http/http.dart' as http;
 import 'package:lua_dardo_plus/lua.dart';
 
@@ -90,11 +89,11 @@ class LudyxHttpHelper(
       return 0;
     }
 
-    final url = state.toDart(1);
-    if (url is! String) {
+    if (state.type(1) != LuaType.luaString) {
       _reject(callback, 'Http.get url must be a string');
       return 0;
     }
+    final url = state.toStr(1)!;
 
     final uri = Uri.tryParse(url);
     final rejection = _rejection(uri);

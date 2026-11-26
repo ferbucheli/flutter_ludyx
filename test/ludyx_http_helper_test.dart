@@ -1,9 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_ludyx/flutter_ludyx.dart';
 import 'package:flutter_ludyx/src/common/extensions/lua_extension.dart';
-import 'package:flutter_ludyx/src/helper/ludyx_http_helper.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class FakeTransport implements LudyxHttpTransport {
