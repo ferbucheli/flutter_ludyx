@@ -34,6 +34,36 @@ class LudyxFn(final LuaState state, final int refId) {
     return result;
   }
 
+  /// Calls the function in protected mode.
+  ///
+  /// Returns the Lua error message, or null when the call succeeds.
+  /// Return values from the Lua function are discarded.
+  String? protectCall([List<Object?> args = const []]) {
+    if (_disposed) {
+      throw StateError('Cannot call a disposed LuaFunction');
+    }
+
+    state.rawGetI(luaRegistryIndex, refId);
+
+    if (!state.isFunction(-1)) {
+      state.pop(1);
+      throw StateError('Registry reference $refId is not a function');
+    }
+
+    for (final arg in args) {
+      arg.push(state);
+    }
+
+    final status = state.pCall(args.length, 0, 0);
+    if (status == ThreadStatus.luaOk) {
+      return null;
+    }
+
+    final message = state.toStr(-1) ?? '$status';
+    state.pop(1);
+    return message;
+  }
+
   void dispose() {
     if (!_disposed) {
       state.unRef(luaRegistryIndex, refId);
@@ -42,21 +72,36 @@ class LudyxFn(final LuaState state, final int refId) {
   }
 }
 
-extension LuaFnExtension on Object {
-  void push(LuaState ls) => switch (this) {
-    bool val => ls.pushBoolean(val),
-    int val => ls.pushInteger(val),
-    double val => ls.pushNumber(val),
-    String val => ls.pushString(val),
-    List val => val.asMap().push(ls),
-    Map val => () {
-      ls.createTable(0, val.length);
-      val.forEach((key, value) {
-        key.push(ls);
-        value.push(ls);
+void _pushLua(LuaState ls, Object? value) {
+  switch (value) {
+    case null:
+      ls.pushNil();
+    case bool():
+      ls.pushBoolean(value);
+    case int():
+      ls.pushInteger(value);
+    case double():
+      ls.pushNumber(value);
+    case String():
+      ls.pushString(value);
+    case List():
+      ls.createTable(value.length, 0);
+      for (var i = 0; i < value.length; i++) {
+        _pushLua(ls, value[i]);
+        ls.setI(-2, i + 1);
+      }
+    case Map():
+      ls.createTable(0, value.length);
+      value.forEach((key, nested) {
+        _pushLua(ls, key);
+        _pushLua(ls, nested);
         ls.setTable(-3);
       });
-    }(),
-    _ => ls.pushNil(),
-  };
+    default:
+      ls.pushNil();
+  }
+}
+
+extension LuaFnExtension on Object? {
+  void push(LuaState ls) => _pushLua(ls, this);
 }
