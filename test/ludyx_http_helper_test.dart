@@ -209,12 +209,13 @@ void main() {
     final transport = FakeTransport();
     final harness = HttpHarness(transport: transport);
 
-    harness.invoke('"file:///tmp/x"');
+    harness.invoke('"file://example.com/x"');
     await harness.settle();
 
     expect(transport.calls, isEmpty);
     expect(harness.global('status'), 0);
     expect(harness.global('error_nil'), false);
+    expect(harness.global('err'), 'Http.get url scheme is not allowed');
   });
 
   test('malformed url does not call the transport', () async {
@@ -239,6 +240,7 @@ void main() {
     expect(transport.calls, isEmpty);
     expect(harness.global('status'), 0);
     expect(harness.global('error_nil'), false);
+    expect(harness.global('err'), 'Http.get url must be a string');
   });
 
   test(
