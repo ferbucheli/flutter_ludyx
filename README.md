@@ -422,7 +422,7 @@ end)
 
 `res.status` is the HTTP status, or `0` when no response was received. `res.body` is the raw text. `res.json` is a table when the body is a JSON object or array, and `nil` for invalid JSON and for JSON primitives. `res.error` is a string when the URL was rejected or the transport failed, and `nil` when a response was received, including 4xx and 5xx.
 
-The app passes the allowed hosts. A host outside that set never reaches the network. `http` and `https` are the only schemes. A 3xx response is delivered as-is.
+The app passes the allowed hosts. A host outside that set never reaches the network. `http` and `https` are the only schemes. A 3xx response is delivered as-is. On the web, a redirect fails the request instead of returning the 3xx status.
 
 ### Creating a Custom Helper
 

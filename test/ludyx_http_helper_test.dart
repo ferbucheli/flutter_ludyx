@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_ludyx/flutter_ludyx.dart';
 import 'package:flutter_ludyx/src/common/extensions/lua_extension.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart' as http;
 
 class FakeTransport implements LudyxHttpTransport {
   final List<Uri> calls = [];
@@ -290,5 +292,19 @@ void main() {
     await harness.settle();
 
     expect(harness.global('called'), isNull);
+  });
+
+  test('package transport does not follow redirects', () async {
+    http.BaseRequest? recorded;
+    final client = http.MockClient((request) async {
+      recorded = request;
+      return http.Response('', 302);
+    });
+    final transport = PackageHttpTransport(client: client);
+
+    final result = await transport.get(Uri.parse('https://example.com/x'));
+
+    expect(recorded?.followRedirects, isFalse);
+    expect(result.status, 302);
   });
 }
