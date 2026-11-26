@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_ludyx/flutter_ludyx.dart';
 import 'package:flutter_ludyx/src/common/extensions/lua_extension.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -113,5 +114,179 @@ void main() {
     expect(harness.global('title'), 'hello');
     expect(harness.global('completed'), false);
     expect(harness.global('error_nil'), true);
+  });
+
+  test('json null field is lua nil', () async {
+    final transport = FakeTransport()
+      ..result = LudyxHttpResult(status: 200, body: '{"title":null}');
+    final harness = HttpHarness(transport: transport);
+
+    harness.invoke('"https://example.com/todo"');
+    await harness.settle();
+
+    expect(harness.global('json_nil'), false);
+    expect(harness.global('title_nil'), true);
+  });
+
+  test('json array uses 1-based indexes', () async {
+    final transport = FakeTransport()
+      ..result = LudyxHttpResult(status: 200, body: '["a","b"]');
+    final harness = HttpHarness(transport: transport);
+
+    harness.invoke('"https://example.com/todo"');
+    await harness.settle();
+
+    expect(harness.global('first'), 'a');
+    expect(harness.global('second'), 'b');
+  });
+
+  test('non-json body leaves json nil', () async {
+    final transport = FakeTransport()
+      ..result = LudyxHttpResult(status: 200, body: 'not-json');
+    final harness = HttpHarness(transport: transport);
+
+    harness.invoke('"https://example.com/todo"');
+    await harness.settle();
+
+    expect(harness.global('json_nil'), true);
+    expect(harness.global('body'), 'not-json');
+  });
+
+  test('json primitive leaves json nil', () async {
+    final transport = FakeTransport()
+      ..result = LudyxHttpResult(status: 200, body: '42');
+    final harness = HttpHarness(transport: transport);
+
+    harness.invoke('"https://example.com/todo"');
+    await harness.settle();
+
+    expect(harness.global('json_nil'), true);
+    expect(harness.global('body'), '42');
+  });
+
+  test('404 with a json object sets json and leaves error nil', () async {
+    final transport = FakeTransport()
+      ..result = LudyxHttpResult(status: 404, body: '{"title":"missing"}');
+    final harness = HttpHarness(transport: transport);
+
+    harness.invoke('"https://example.com/todo"');
+    await harness.settle();
+
+    expect(harness.global('status'), 404);
+    expect(harness.global('json_nil'), false);
+    expect(harness.global('title'), 'missing');
+    expect(harness.global('error_nil'), true);
+  });
+
+  test('transport failure sets status 0 and error', () async {
+    final transport = FakeTransport()..error = StateError('offline');
+    final harness = HttpHarness(transport: transport);
+
+    harness.invoke('"https://example.com/todo"');
+    await harness.settle();
+
+    expect(harness.global('status'), 0);
+    expect(harness.global('json_nil'), true);
+    expect(harness.global('error_nil'), false);
+    expect(harness.global('err'), contains('offline'));
+  });
+
+  test('host outside the allowlist does not call the transport', () async {
+    final transport = FakeTransport();
+    final harness = HttpHarness(transport: transport);
+
+    harness.invoke('"https://other.example/todo"');
+    await harness.settle();
+
+    expect(transport.calls, isEmpty);
+    expect(harness.global('called'), true);
+    expect(harness.global('saw_after'), true);
+    expect(harness.global('status'), 0);
+    expect(harness.global('error_nil'), false);
+  });
+
+  test('file scheme does not call the transport', () async {
+    final transport = FakeTransport();
+    final harness = HttpHarness(transport: transport);
+
+    harness.invoke('"file:///tmp/x"');
+    await harness.settle();
+
+    expect(transport.calls, isEmpty);
+    expect(harness.global('status'), 0);
+    expect(harness.global('error_nil'), false);
+  });
+
+  test('malformed url does not call the transport', () async {
+    final transport = FakeTransport();
+    final harness = HttpHarness(transport: transport);
+
+    harness.invoke('"http://[::1"');
+    await harness.settle();
+
+    expect(transport.calls, isEmpty);
+    expect(harness.global('status'), 0);
+    expect(harness.global('error_nil'), false);
+  });
+
+  test('non-string url does not call the transport', () async {
+    final transport = FakeTransport();
+    final harness = HttpHarness(transport: transport);
+
+    harness.invoke('1');
+    await harness.settle();
+
+    expect(transport.calls, isEmpty);
+    expect(harness.global('status'), 0);
+    expect(harness.global('error_nil'), false);
+  });
+
+  test(
+    'non-function callback prints and does not call the transport',
+    () async {
+      final transport = FakeTransport();
+      final harness = HttpHarness(transport: transport);
+      final logs = <String>[];
+      final previous = debugPrint;
+      debugPrint = (message, {wrapWidth}) => logs.add(message ?? '');
+      try {
+        harness.invoke('"https://example.com/todo"', callback: '1');
+        await harness.settle();
+      } finally {
+        debugPrint = previous;
+      }
+
+      expect(transport.calls, isEmpty);
+      expect(harness.global('called'), isNull);
+      expect(logs, contains('Http.get callback must be a function'));
+    },
+  );
+
+  test('302 is returned and the transport is called once', () async {
+    final transport = FakeTransport()
+      ..result = LudyxHttpResult(status: 302, body: '');
+    final harness = HttpHarness(transport: transport);
+
+    harness.invoke('"https://example.com/todo"');
+    await harness.settle();
+
+    expect(transport.calls, hasLength(1));
+    expect(harness.global('status'), 302);
+    expect(harness.global('json_nil'), true);
+    expect(harness.global('error_nil'), true);
+  });
+
+  test('dispose before completion drops the callback', () async {
+    final transport = FakeTransport()..gate = Completer<LudyxHttpResult>();
+    final harness = HttpHarness(transport: transport);
+
+    harness.invoke('"https://example.com/todo"');
+    harness.helper.dispose();
+    transport.gate!.complete(
+      LudyxHttpResult(status: 200, body: '{"title":"late"}'),
+    );
+    await harness.settle();
+
+    expect(harness.global('called'), isNull);
   });
 }
