@@ -1,3 +1,8 @@
+## 0.0.9
+
+* Keep the last good downloaded Lua bundle and reload the open screen when a new version is applied
+* Reject a bad signature or a bad zip without dropping the previous scripts
+
 ## 0.0.8
 
 * Add `Http.get` so a Lua screen can load data and choose what to render

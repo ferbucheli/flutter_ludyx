@@ -380,7 +380,42 @@ The server hosts a `manifest.json` at `${baseUrl}/manifest.json`:
 - `[16 bytes]` AES-GCM Authentication Tag
 - `[Remaining bytes]` AES-256-GCM Encrypted Zip archive containing Lua files
 
-If verification fails or the signature does not match, the bundle is rejected, preventing any execution of untrusted scripts.
+If verification fails or the signature does not match, the bundle is rejected. The previous scripts stay in place.
+
+When `authorization` is non-empty, it is sent as the `Authorization` header on both the manifest request and the bundle request.
+
+`cachePath` stores the last good unzipped bundle. The next launch reads that directory before calling the network. A bad signature, a failed download, or a zip that does not contain files leaves the previous directory untouched.
+
+A static file host is enough. Publish these paths and point `baseUrl` at the directory that contains `manifest.json`:
+
+```text
+manifest.json
+bundles/bundle-1.0.0.bin
+```
+
+### Try a downloaded bundle locally
+
+The example reads `assets/lua/` unless you point it at a file host. `tool/serve_bundle.dart` serves that same folder as a signed zip on `http://127.0.0.1:8080` and prints the keys for your machine. From the package root:
+
+```bash
+fvm dart run tool/serve_bundle.dart
+```
+
+In a second terminal, paste the `flutter run` command the server prints. It looks like this, with your own keys:
+
+```bash
+cd example
+fvm flutter run \
+  --dart-define=LUDYX_BUNDLE_URL=http://127.0.0.1:8080 \
+  --dart-define=LUDYX_PUBLIC_KEY='<printed public key>' \
+  --dart-define=LUDYX_AES_KEY='<printed aes key>'
+```
+
+Quote the keys. A bare `<` is shell redirection. On an Android emulator, use `http://10.0.2.2:8080` instead of `127.0.0.1`. The iOS simulator can use `127.0.0.1`.
+
+The log line `Loaded 5 scripts from bundle` means the phone accepted the zip. Change the title in `example/assets/lua/view/home.lua`, save, and press `R` in the `flutter run` terminal. A hot restart does not repack the copy inside the app, so a new title on screen is the file the server just signed.
+
+If that host cannot be reached and no cache exists, the example falls back to `assets/lua/`. When a newer manifest is applied, `LudyxBundleManager.versions` emits the version and the open screen loads `main.lua` again. Bringing the example back to the foreground checks the host again. An optional `LUDYX_AUTHORIZATION` define is sent as the `Authorization` header when it is non-empty.
 
 ---
 

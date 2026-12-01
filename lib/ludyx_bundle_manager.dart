@@ -1,19 +1,33 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:archive/archive.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:http/http.dart' as http;
 import 'package:flutter_ludyx/ludyx_bundle_config.dart';
+import 'package:flutter_ludyx/src/bundle/ludyx_bundle_cache.dart';
+import 'package:http/http.dart' as http;
 
 /// `LudyxBundleManager` help to manage active scripts
 class LudyxBundleManager {
   static final Map<String, String> _loadedScripts = {};
   static String? _activeVersion;
+  static final StreamController<String> _versions =
+      StreamController<String>.broadcast();
+
+  /// Emits a manifest version after a newly downloaded bundle is applied.
+  static Stream<String> get versions => _versions.stream;
+
+  /// Clears the in-memory scripts so the next sync can reload a disk cache.
+  static void debugReset() {
+    _loadedScripts.clear();
+    _activeVersion = null;
+  }
 
   /// any scripts loaded will be stored on `loadedScripts`
-  static Map<String, String> get loadedScripts => Map.unmodifiable(_loadedScripts);
+  static Map<String, String> get loadedScripts =>
+      Map.unmodifiable(_loadedScripts);
 
   static Future<bool> _syncFromAsset({
     required LudyxBundleAssetConfig config,
@@ -42,105 +56,156 @@ class LudyxBundleManager {
     return true;
   }
 
+  static Future<void> _hydrate(String cachePath) async {
+    if (_activeVersion != null || _loadedScripts.isNotEmpty) {
+      return;
+    }
+    final cached = await readBundleCache(cachePath);
+    if (cached == null) {
+      return;
+    }
+    _loadedScripts.addAll(cached.scripts);
+    _activeVersion = cached.version;
+  }
+
+  static Map<String, String> _headers(LudyxBundleRemoteConfig config) {
+    if (config.authorization.isEmpty) {
+      return const {};
+    }
+    return {'Authorization': config.authorization};
+  }
+
+  static Future<http.Response> _get(
+    http.Client? client,
+    Uri uri,
+    Map<String, String> headers,
+  ) {
+    if (client == null) {
+      return http.get(uri, headers: headers);
+    }
+    return client.get(uri, headers: headers);
+  }
+
+  static Map<String, String> _unzip(List<int> bytes) {
+    final archive = ZipDecoder().decodeBytes(bytes);
+    final scripts = <String, String>{};
+    for (final file in archive) {
+      if (!file.isFile) {
+        continue;
+      }
+      scripts[file.name.replaceAll('\\', '/')] = utf8.decode(
+        file.content as List<int>,
+      );
+    }
+    if (scripts.isEmpty) {
+      throw const FormatException('Bundle zip contained no files');
+    }
+    return scripts;
+  }
+
   static Future<bool> _syncFromRemote({
     required LudyxBundleRemoteConfig config,
+    http.Client? client,
   }) async {
+    final cachePath = config.cachePath;
+    if (cachePath != null) {
+      await _hydrate(cachePath);
+    }
+
     try {
-      // 1. Fetch manifest
+      final headers = _headers(config);
       final manifestUri = Uri.parse('${config.baseUrl}/manifest.json');
-      final manifestRes = await http.get(manifestUri);
+      final manifestRes = await _get(client, manifestUri, headers);
 
       if (manifestRes.statusCode != 200) {
         debugPrint(
           '[BundleManager] No manifest found (HTTP ${manifestRes.statusCode})',
         );
-        return false;
+        return _loadedScripts.isNotEmpty;
       }
 
-      final Map<String, dynamic> manifest = jsonDecode(manifestRes.body);
-      final String version = manifest['version'];
-      final String bundlePath = manifest['bundleUrl'];
-      final String base64Signature = manifest['signature'];
+      final Map<String, dynamic> manifest =
+          jsonDecode(manifestRes.body) as Map<String, dynamic>;
+      final String version = manifest['version'] as String;
+      final String bundlePath = manifest['bundleUrl'] as String;
+      final String base64Signature = manifest['signature'] as String;
 
-      // Avoid re-downloading if already loaded in memory
       if (_activeVersion == version) {
         debugPrint('[BundleManager] Bundle $version is already up to date.');
         return true;
       }
 
-      // 2. Download encrypted binary payload
       final bundleUri = Uri.parse('${config.baseUrl}$bundlePath');
-      final bundleRes = await http.get(bundleUri);
+      final bundleRes = await _get(client, bundleUri, headers);
 
       if (bundleRes.statusCode != 200) {
-        throw Exception(
-          'Failed to download bundle file: HTTP ${bundleRes.statusCode}',
+        debugPrint(
+          '[BundleManager] Bundle download failed (HTTP ${bundleRes.statusCode})',
         );
+        return _loadedScripts.isNotEmpty;
       }
 
       final Uint8List encryptedPayload = bundleRes.bodyBytes;
-
-      // 3. Verify Ed25519 signature
       final ed25519 = Ed25519();
       final publicKey = SimplePublicKey(
         base64Decode(config.publicKey),
         type: KeyPairType.ed25519,
       );
-
-      final signatureBytes = base64Decode(base64Signature);
       final isValid = await ed25519.verify(
         encryptedPayload,
-        signature: Signature(signatureBytes, publicKey: publicKey),
+        signature: Signature(
+          base64Decode(base64Signature),
+          publicKey: publicKey,
+        ),
       );
-
       if (!isValid) {
-        throw StateError(
-          'Signature check failed! Bundle was tampered with or corrupted.',
-        );
+        debugPrint('[BundleManager] Signature check failed.');
+        return _loadedScripts.isNotEmpty;
       }
-      debugPrint('[BundleManager] Signature verified successfully.');
 
-      // 4. Decrypt AES-256-GCM payload
-      // Payload structure: [12 bytes IV] + [16 bytes Tag] + [Ciphertext]
       final iv = encryptedPayload.sublist(0, 12);
       final authTag = encryptedPayload.sublist(12, 28);
       final cipherText = encryptedPayload.sublist(28);
-
-      final aesGcm = AesGcm.with256bits();
-      final secretKey = SecretKey(base64Decode(config.aesKey));
-
-      final decryptedBytes = await aesGcm.decrypt(
+      final decryptedBytes = await AesGcm.with256bits().decrypt(
         SecretBox(cipherText, nonce: iv, mac: Mac(authTag)),
-        secretKey: secretKey,
+        secretKey: SecretKey(base64Decode(config.aesKey)),
       );
+      final scripts = _unzip(decryptedBytes);
 
-      // 5. Unpack Zip into RAM cache
-      final archive = ZipDecoder().decodeBytes(decryptedBytes);
-      _loadedScripts.clear();
-
-      for (final file in archive) {
-        if (file.isFile) {
-          // Normalize path: e.g. "view/home.lua" or "main.lua"
-          final pathKey = file.name.replaceAll('\\', '/');
-          _loadedScripts[pathKey] = utf8.decode(file.content as List<int>);
-        }
+      if (cachePath != null) {
+        await writeBundleCache(
+          cachePath,
+          CachedBundle(version: version, scripts: scripts),
+        );
       }
 
+      _loadedScripts
+        ..clear()
+        ..addAll(scripts);
       _activeVersion = version;
+      _versions.add(version);
       debugPrint(
-        '[BundleManager] Loaded ${_loadedScripts.length} scripts from bundle $version into memory.',
+        '[BundleManager] Loaded ${scripts.length} scripts from bundle $version into memory.',
       );
       return true;
     } catch (e, st) {
       debugPrint('[BundleManager] Error syncing bundle: $e\n$st');
-      return false;
+      return _loadedScripts.isNotEmpty;
     }
   }
 
-  /// load scripts from given `LudyxBundleConfig`
-  static Future<bool> syncAndLoad({required LudyxBundleConfig config}) async {
+  /// load scripts from given `LudyxBundleConfig`.
+  ///
+  /// [client] replaces the default HTTP client. Tests pass a fake client.
+  static Future<bool> syncAndLoad({
+    required LudyxBundleConfig config,
+    http.Client? client,
+  }) async {
     return switch (config) {
-      LudyxBundleRemoteConfig() => _syncFromRemote(config: config),
+      LudyxBundleRemoteConfig() => _syncFromRemote(
+        config: config,
+        client: client,
+      ),
       LudyxBundleAssetConfig() => _syncFromAsset(config: config),
     };
   }
