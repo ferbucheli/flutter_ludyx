@@ -405,8 +405,24 @@ LudyxHelper(ludyx).setup({'os'}); // Allows 'os', keeps others stripped
 | `withModuleSearcher()` | `package.searchers` | Enables modular `require('module.submodule')` loading directly from in-memory scripts. |
 | `withNavigatorHelper(key)` | `Navigator.pushNamed()`, `Navigator.pop()` | Delegates navigation actions directly to Flutter's `NavigatorState`. |
 | `withFlutterHelper(onRebuild)` | `Flutter.rebuild()` | Triggers a widget rebuild callback from within Lua. |
+| `withHttpHelper(allowedHosts:)` | `Http.get(url, callback)` | `GET`s an `http` or `https` URL whose host is in `allowedHosts`. The callback receives one result table on a later turn. Redirects are not followed. |
 | `withLogger([callback])` | `print(...)` | Routes Lua `print()` output to `debugPrint` or a custom logging handler. |
 | `withCustomHelper(helper)` | Custom | Allows registering user-defined `BaseLudyxHelper` instances. |
+
+### Http.get
+
+```lua
+Http.get("https://example.com/todo", function(res)
+  if res.status == 200 and res.json ~= nil then
+    title = res.json.title
+  end
+  Flutter.rebuild()
+end)
+```
+
+`res.status` is the HTTP status, or `0` when no response was received. `res.body` is the raw text. `res.json` is a table when the body is a JSON object or array, and `nil` for invalid JSON and for JSON primitives. `res.error` is a string when the URL was rejected or the transport failed, and `nil` when a response was received, including 4xx and 5xx.
+
+The app passes the allowed hosts. A host outside that set never reaches the network. `http` and `https` are the only schemes. A 3xx response is delivered as-is. On the web, a redirect fails the request instead of returning the 3xx status.
 
 ### Creating a Custom Helper
 

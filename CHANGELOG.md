@@ -1,3 +1,8 @@
+## 0.0.8
+
+* Add `Http.get` so a Lua screen can load data and choose what to render
+* Deliver the response on a later turn, with a host allowlist and no redirect following
+
 ## 0.0.1
 
 * Initial commit

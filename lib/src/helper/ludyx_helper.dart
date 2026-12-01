@@ -3,6 +3,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_ludyx/flutter_ludyx.dart';
 import 'package:flutter_ludyx/src/helper/ludyx_flutter_helper.dart';
+import 'package:flutter_ludyx/src/helper/ludyx_http_helper.dart';
 import 'package:flutter_ludyx/src/helper/ludyx_logger_helper.dart';
 import 'package:flutter_ludyx/src/helper/ludyx_module_searcher_helper.dart';
 import 'package:flutter_ludyx/src/helper/ludyx_navigator_helper.dart';
@@ -31,6 +32,16 @@ class LudyxHelper(final FlutterLudyx ludyx) {
   LudyxHelper withFlutterHelper(VoidCallback onRebuild) =>
       apply(() => _helpers.add(LudyxFlutterHelper(ludyx, onRebuild: onRebuild)));
 
+  /// Include http helper on this run
+  LudyxHelper withHttpHelper({
+    required Set<String> allowedHosts,
+    LudyxHttpTransport? transport,
+  }) => apply(
+    () => _helpers.add(
+      LudyxHttpHelper(ludyx, allowedHosts: allowedHosts, transport: transport),
+    ),
+  );
+
   /// Include custom ludyx helper on this run
   LudyxHelper withCustomHelper(BaseLudyxHelper helper) =>
       apply(() => _helpers.add(helper));
@@ -40,6 +51,13 @@ class LudyxHelper(final FlutterLudyx ludyx) {
     _openLibs(allowedDangerousLibrary);
     for (final helper in _helpers) {
       helper.setup();
+    }
+  }
+
+  /// Release helper resources for this run
+  void dispose() {
+    for (final helper in _helpers) {
+      helper.dispose();
     }
   }
 

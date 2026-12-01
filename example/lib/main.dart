@@ -40,6 +40,7 @@ class const BaseScreen({super.key, required final String routeName})
 
 class _BaseScreenState extends State<BaseScreen> {
   late final FlutterLudyx ludyx;
+  late final LudyxHelper _helper;
   late final ValueNotifier<Map<String, dynamic>> component;
 
   @override
@@ -54,16 +55,24 @@ class _BaseScreenState extends State<BaseScreen> {
   }
 
   void _setupHelpers() {
-    LudyxHelper(ludyx)
+    _helper = LudyxHelper(ludyx)
         .withModuleSearcher()
         .withLogger()
         .withNavigatorHelper(navigatorKey)
-        .withFlutterHelper(_rebuild)
-        .setup();
+        .withHttpHelper(allowedHosts: {'jsonplaceholder.typicode.com'})
+        .withFlutterHelper(_rebuild);
+    _helper.setup();
   }
 
   void _rebuild() {
     component.value = ludyx.callFn('GetView', [widget.routeName]) ?? {};
+  }
+
+  @override
+  void dispose() {
+    _helper.dispose();
+    component.dispose();
+    super.dispose();
   }
 
   @override
